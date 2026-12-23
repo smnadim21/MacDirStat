@@ -456,18 +456,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSOutlineViewDataSou
 }
 
 let args = CommandLine.arguments
-if args.count >= 3, args[1] == "--scan" {
-    // Headless: print the biggest items in a folder.
-    let began = Date(), sem = DispatchSemaphore(value: 0)
-    let path = URL(fileURLWithPath: args[2]).standardizedFileURL.path
-    Scanner(path: path).start { r in
-        let r = r!
-        print("\(r.root.size) bytes (\(bytes(r.root.size))), \(r.root.files) files, \(r.unreadable) unreadable, \(String(format: "%.2f", Date().timeIntervalSince(began))) s")
-        for c in r.root.children.prefix(15) { print("  \(bytes(c.size))\t\(c.name)") }
-        sem.signal()
-    }
-    sem.wait()
-    exit(0)
+let invokedAsCommand = (args[0] as NSString).lastPathComponent == "macdirstat"
+let first = args.count > 1 ? args[1] : ""
+if first == "--scan" {
+    CLI.run(["tree"] + args.dropFirst(2))
+} else if first != "--open" && first != "--snapshot" {
+    // Finder passes no arguments; anything a person typed goes to the command line.
+    if invokedAsCommand { CLI.run(args.count > 1 ? Array(args.dropFirst()) : ["help"]) }
+    if CLI.commands.contains(first) || ["-h", "--help", "-v", "--version"].contains(first) { CLI.run(Array(args.dropFirst())) }
 }
 
 let app = NSApplication.shared
@@ -489,6 +485,6 @@ if args.count >= 4, args[1] == "--snapshot" {
     DispatchQueue.main.async { controller.scan(args[2]) }
 }
 if args.count >= 3, args[1] == "--open" {
-    DispatchQueue.main.async { controller.scan(URL(fileURLWithPath: args[2]).standardizedFileURL.path) }
+    DispatchQueue.main.async { controller.scan(args[2]) }
 }
 app.run()

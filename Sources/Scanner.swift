@@ -44,13 +44,15 @@ struct ExtStat {
 final class ScanResult {
     let root: Node
     let unreadable: Int
+    let rootReadable: Bool
     private(set) var extNames = [""]
     private(set) var stats = [ExtStat(id: 0)]
     private var ids: [String: Int32] = ["": 0]
 
-    init(root: Node, unreadable: Int) {
+    init(root: Node, unreadable: Int, rootReadable: Bool = true) {
         self.root = root
         self.unreadable = unreadable
+        self.rootReadable = rootReadable
         finalize(root)
     }
 
@@ -104,6 +106,13 @@ final class ScanResult {
     }
 }
 
+/// Resolves symlinks such as /tmp, which the scanner itself never follows.
+func realPath(_ p: String) -> String {
+    guard let c = realpath(p, nil) else { return p }
+    defer { free(c) }
+    return String(cString: c)
+}
+
 /// Walks a tree with one worker per core using getattrlistbulk, which returns a whole
 /// directory's names and sizes per syscall instead of one stat() per file.
 final class Scanner {
@@ -118,8 +127,9 @@ final class Scanner {
     private var fileCount = 0
     private var byteCount: Int64 = 0
     private var unreadable = 0
+    private var rootReadable = true
 
-    init(path: String) { rootPath = path }
+    init(path: String) { rootPath = realPath(path) }
 
     var progress: (files: Int, bytes: Int64) {
         cond.lock(); defer { cond.unlock() }
@@ -152,7 +162,7 @@ final class Scanner {
                 t.start()
             }
             group.wait()
-            done(cancelled ? nil : ScanResult(root: root, unreadable: unreadable))
+            done(cancelled ? nil : ScanResult(root: root, unreadable: unreadable, rootReadable: rootReadable))
         }
         coordinator.stackSize = 64 << 20
         coordinator.qualityOfService = .userInitiated
@@ -175,7 +185,10 @@ final class Scanner {
             pending.append(contentsOf: r.dirs)
             fileCount += r.files
             byteCount += r.bytes
-            if !r.ok { unreadable += 1 }
+            if !r.ok {
+                unreadable += 1
+                if node.parent == nil { rootReadable = false }
+            }
             if r.dirs.count > 1 || active == 0 { cond.broadcast() }
         }
         cond.broadcast()
